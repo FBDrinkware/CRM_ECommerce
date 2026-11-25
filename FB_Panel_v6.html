@@ -162,7 +162,7 @@
   </div>
   <div class="max-w-2xl mx-auto px-4 flex border-t border-fb-light overflow-x-auto">
     <button class="tab-btn active" onclick="showTab('tab-pendientes',this)">📋 Pendientes</button>
-    <button class="tab-btn" onclick="showTab('tab-busqueda',this)">🔍 Buscar</button>
+    <button class="tab-btn" onclick="showTab('tab-busqueda',this)" style="display:none">🔍 Buscar</button>
     <button class="tab-btn" onclick="showTab('tab-captura',this)" id="tab-btn-cap">📝 Captura</button>
     <button class="tab-btn" onclick="showTab('tab-seguimiento',this)" id="tab-btn-seg">⚡ Seguimiento</button>
     <button class="tab-btn" id="tab-btn-admin" onclick="showTab('tab-admin',this)" style="display:none">👑 Admin</button>
@@ -175,6 +175,28 @@
 
 <!-- ══ TAB PENDIENTES ══ -->
 <div class="screen active" id="tab-pendientes">
+  <div class="card">
+    <div class="relative">
+      <input type="text" id="inp-fbk" autocomplete="off"
+        placeholder="🔍 Buscar: folio, cliente, empresa, teléfono, OV, factura o asesor…"
+        class="w-full border border-fb-light rounded-xl px-4 py-3 text-sm outline-none focus:border-fb-dark text-fb-dark pr-10"
+        oninput="onBuscadorInput(this)"
+        onkeydown="if(event.key==='Enter')buscarPedido();if(event.key==='Escape')limpiarBusquedaPend()">
+      <button id="btn-limpiar-busq" onclick="limpiarBusquedaPend()" title="Limpiar búsqueda"
+        class="absolute right-3 top-1/2 -translate-y-1/2 text-fb-silver text-lg leading-none" style="display:none">✕</button>
+    </div>
+    <div id="buscador-hint" class="text-[10px] text-fb-silver mt-1 min-h-[14px]"></div>
+    <div id="res-busqueda"></div>
+  </div>
+  <div class="card" id="card-nuevo-manual" style="display:none">
+    <div class="flex items-center justify-between gap-3">
+      <div>
+        <div class="seccion mb-0">✏️ Crear pedido manual</div>
+        <p class="text-xs text-fb-silver">Para pedidos tomados fuera del catálogo o para el mismo cliente.</p>
+      </div>
+      <button onclick="abrirModalManual()" class="btn-outline text-xs flex-shrink-0">+ Nuevo</button>
+    </div>
+  </div>
   <div class="card">
     <div class="flex items-center justify-between mb-3">
       <div class="seccion mb-0">📋 Pedidos activos por etapa</div>
@@ -221,26 +243,7 @@
 </div>
 
 <!-- ══ TAB BUSQUEDA ══ -->
-<div class="screen" id="tab-busqueda">
-  <div class="card">
-    <div class="seccion">🔍 Buscar pedido</div>
-    <div class="relative mb-1">
-      <input type="text" id="inp-fbk"
-        placeholder="FBK, nombre, empresa, RFC o teléfono..."
-        class="w-full border border-fb-light rounded-xl px-4 py-3 text-sm outline-none focus:border-fb-dark text-fb-dark pr-24"
-        oninput="onBuscadorInput(this)"
-        onkeydown="if(event.key==='Enter')buscarPedido()">
-      <button onclick="buscarPedido()" class="absolute right-2 top-1/2 -translate-y-1/2 bg-fb-dark text-white px-4 py-2 rounded-lg font-bold text-xs">Buscar</button>
-    </div>
-    <div id="buscador-hint" class="text-[10px] text-fb-silver mb-3 min-h-[14px]"></div>
-    <div id="res-busqueda"></div>
-  </div>
-  <div class="card" id="card-nuevo-manual" style="display:none">
-    <div class="seccion">✏️ Crear pedido manual</div>
-    <p class="text-xs text-fb-silver mb-3">Para pedidos tomados fuera del catálogo o para el mismo cliente.</p>
-    <button onclick="abrirModalManual()" class="btn-outline text-sm">+ Nuevo pedido manual</button>
-  </div>
-</div>
+<div class="screen" id="tab-busqueda"></div><!-- La búsqueda vive ahora en Pendientes -->
 
 <!-- ══ TAB CAPTURA ══ -->
 <div class="screen" id="tab-captura">
@@ -1166,7 +1169,7 @@ function cerrarSesion() {
 // ════════════════════════════════
 let COT = {
   num: null,       // COT-2026-XXXX
-  lineas: [],      // [{sku,desc,img,precioBase,precioEdit,cant,descLinea}]
+  lineas: [],      // [{sku,desc,img,precioBase,precioEdit,cant,descLinea,tecnica,precioTec}]
   guardado: false,
 };
 
@@ -1207,6 +1210,8 @@ function cotAgregarLinea(skuPre) {
     precioEdit: Number(prod?.precio) || 0,
     cant:      1,
     descLinea: 0,
+    tecnica:   'Láser',
+    precioTec: 0,
   });
   cotRenderLineas();
   cotRecalcular();
@@ -1223,6 +1228,7 @@ function cotRenderLineas() {
       <div class="flex gap-2 items-start">
         ${l.img ? `<img src="${l.img}" class="w-12 h-12 rounded-lg object-cover flex-shrink-0" onerror="this.style.display='none'">` : ''}
         <div class="flex-1 min-w-0">
+          ${_buscaProdHtml()}
           <select onchange="cotCambiarProd(${i},this.value)"
             class="w-full border border-fb-light rounded-lg px-2 py-1.5 text-xs outline-none mb-1">
             <option value="">— Selecciona producto —</option>
@@ -1252,6 +1258,22 @@ function cotRenderLineas() {
             oninput="COT.lineas[${i}].descLinea=Number(this.value)||0;cotRecalcular()">
         </div>
       </div>
+      <div class="grid grid-cols-3 gap-2">
+        <div class="col-span-2">
+          <div class="text-[10px] text-fb-silver mb-1">Técnica</div>
+          <select onchange="cotCambiarTec(${i},this)"
+            class="w-full border border-fb-light rounded-lg px-2 py-1.5 text-xs outline-none">
+            ${(() => { const lista = _tecnicasLista(); if (l.tecnica && !lista.some(t => t.n === l.tecnica)) lista.push({ n: l.tecnica, p: 0 });
+              return lista.map(t => `<option value="${t.n}" data-precio="${t.p}" ${t.n === (l.tecnica||'') ? 'selected' : ''}>${t.t || t.n}${t.p ? ` (+$${t.p})` : ''}</option>`).join(''); })()}
+          </select>
+        </div>
+        <div>
+          <div class="text-[10px] text-fb-silver mb-1">$ técnica c/u</div>
+          <input type="number" min="0" step="0.01" value="${Number(l.precioTec)||0}" id="cot-ptec-${i}"
+            class="w-full border border-fb-light rounded-lg px-2 py-1.5 text-xs outline-none"
+            oninput="COT.lineas[${i}].precioTec=Number(this.value)||0;cotRecalcular()">
+        </div>
+      </div>
       <div class="text-right text-xs font-bold text-fb-dark" id="cot-linea-total-${i}">
         $${cotTotalLinea(l).toLocaleString('es-MX',{minimumFractionDigits:2})}
       </div>
@@ -1266,12 +1288,21 @@ function cotCambiarProd(i, sku) {
   cotRenderLineas(); cotRecalcular();
 }
 
+function cotCambiarTec(i, sel) {
+  const opt = sel.options[sel.selectedIndex];
+  COT.lineas[i].tecnica = sel.value;
+  COT.lineas[i].precioTec = Number(opt.dataset.precio) || 0;
+  const inp = document.getElementById(`cot-ptec-${i}`);
+  if (inp) inp.value = COT.lineas[i].precioTec;
+  cotRecalcular();
+}
+
 function cotEliminarLinea(i) {
   COT.lineas.splice(i,1); cotRenderLineas(); cotRecalcular();
 }
 
 function cotTotalLinea(l) {
-  const base = l.precioEdit * l.cant;
+  const base = (Number(l.precioEdit) + (Number(l.precioTec) || 0)) * l.cant;   // producto + técnica
   return base * (1 - (l.descLinea||0)/100);
 }
 
@@ -1452,6 +1483,8 @@ async function cotConvertirPedido() {
       precioUnit: l.precioEdit,
       precioBase: l.precioBase,
       descLinea:  l.descLinea || 0,
+      tecnica:    l.tecnica || '',
+      precioTec:  Number(l.precioTec) || 0,
     })),
     gastoEnvio,
     otrosCargos,
@@ -1689,7 +1722,8 @@ async function cotCargar(num) {
   if (!res.ok) { showToast('No se encontró la cotización'); return; }
   const c = res.cotizacion;
   COT.num    = c.num;
-  COT.lineas = c.lineas || [];
+  // Cotizaciones anteriores (sin técnica) se toman como Láser sin costo extra
+  COT.lineas = (c.lineas || []).map(l => ({ tecnica: 'Láser', precioTec: 0, ...l }));
   COT.guardado = true;
   document.getElementById('cot-cliente').value     = c.cliente || '';
   document.getElementById('cot-correo').value      = c.correo  || '';
@@ -1739,9 +1773,9 @@ function cotGenerarPDF() {
     const totalLinea = cotTotalLinea(l);
     return `<tr style="background:${i%2===0?'#f8f9fb':'#fff'}">
       <td style="padding:8px 10px;font-size:11px;color:#555">${l.sku||'—'}</td>
-      <td style="padding:8px 10px;font-size:11px">${l.desc||'—'}</td>
+      <td style="padding:8px 10px;font-size:11px">${l.desc||'—'}${l.tecnica ? ` + ${l.tecnica}` : ''}</td>
       <td style="padding:8px 10px;font-size:11px;text-align:center">${l.cant}</td>
-      <td style="padding:8px 10px;font-size:11px;text-align:right">$${fmt(l.precioEdit)}</td>
+      <td style="padding:8px 10px;font-size:11px;text-align:right">$${fmt(Number(l.precioEdit) + (Number(l.precioTec)||0))}</td>
       <td style="padding:8px 10px;font-size:11px;text-align:right">${l.descLinea>0?l.descLinea+'%':'—'}</td>
       <td style="padding:8px 10px;font-size:11px;text-align:right;font-weight:600">$${fmt(totalLinea)}</td>
     </tr>`;
@@ -1891,6 +1925,27 @@ function _tecSelectHtml(id, actual) {
 function _tecSugerirPrecio(sel) {
   const inp = document.getElementById(sel.id.replace('pe-tec-', 'pe-ptec-'));
   if (inp) inp.value = sel.options[sel.selectedIndex].dataset.precio || 0;
+}
+
+// Caja de búsqueda encima de un <select> de productos: escribe SKU o nombre y la lista se filtra
+function _buscaProdHtml() {
+  return `<input type="search" placeholder="Buscar SKU o nombre…" autocomplete="off"
+    class="w-full border border-fb-light rounded-lg px-2 py-1.5 text-xs outline-none mb-1"
+    oninput="_filtrarSelectProd(this)">`;
+}
+function _filtrarSelectProd(inp) {
+  const sel = inp.parentElement.querySelector('select');
+  if (!sel) return;
+  const palabras = _normTec(inp.value).toLowerCase().split(/\s+/).filter(Boolean);
+  let primero = null, n = 0;
+  [...sel.options].forEach(o => {
+    if (!o.value) return;
+    const ok = palabras.every(w => _normTec(o.text).toLowerCase().includes(w));
+    o.hidden = !ok;
+    if (ok) { n++; if (!primero) primero = o; }
+  });
+  // Con un solo resultado se selecciona solo
+  if (n === 1 && sel.value !== primero.value) { sel.value = primero.value; sel.dispatchEvent(new Event('change')); }
 }
 
 function _cantDe(pr) {
@@ -2633,12 +2688,67 @@ async function cargarPendientes() {
     showToast('No se pudieron cargar los pedidos. Reintenta.', 'error');
     return;
   }
-  const todos = [...(res.porAtender||[]), ...(res.enProceso||[])];
+  _PEND = res;
+  // La búsqueda se conserva al volver de un pedido o al recargar la página
+  const inp = document.getElementById('inp-fbk');
+  if (inp && !inp.value) { try { inp.value = sessionStorage.getItem('fb_busq_pend') || ''; } catch (_) {} }
+  aplicarFiltroPend();
+}
+
+// ════════════════════════════════
+// BUSCADOR EN PENDIENTES
+// Nivel 1: filtra al instante lo que ya está en Pendientes.
+// Nivel 2 (Enter, o sin coincidencias): busca en todos los pedidos (cerrados, anteriores), respetando permisos.
+// ════════════════════════════════
+let _PEND = null;
+const _normB = s => (s||'').toString().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+function _coincidePend(p, q) {
+  const palabras = _normB(q).replace(/^fbk-?/, '').split(/\s+/).filter(Boolean);
+  if (!palabras.length) return true;
+  const texto = [p.id, p.contacto, p.nombreContacto, p.empresa, p.razonSocial, p.nombreComercial,
+    p.ovEpicor, p.numFactura, p.asesorNombreReal, p.asesorNombre].map(_normB).join(' | ');
+  const tel = (p.telefono||'').toString().replace(/\D/g,'');
+  return palabras.every(w => texto.includes(w) || (/^\d{4,}$/.test(w.replace(/\D/g,'')) && w.replace(/\D/g,'').length === w.replace(/[\s\-()+]/g,'').length && tel.includes(w.replace(/\D/g,''))));
+}
+function _consultaPend() { return (document.getElementById('inp-fbk')?.value || '').trim(); }
+function _idsLocalesPend() {
+  if (!_PEND) return new Set();
+  return new Set(['porAtender','enProceso','enTransito','cerradosMes','cerradosMesAnterior','ventasFrias']
+    .flatMap(k => (_PEND[k]||[]).map(p => p.id)));
+}
+function aplicarFiltroPend() {
+  if (!_PEND) return 0;
+  const q = _consultaPend();
+  const f = l => (l||[]).filter(p => _coincidePend(p, q));
+  const todos = f([...(_PEND.porAtender||[]), ...(_PEND.enProceso||[])]);
+  const tr = f(_PEND.enTransito), ce = f(_PEND.cerradosMes), ma = f(_PEND.cerradosMesAnterior), fr = f(_PEND.ventasFrias);
   renderPendientesPorEtapa(todos);
-  renderTransito(res.enTransito||[]);
-  renderCerrados(res.cerradosMes||[]);
-  renderMesAnterior(res.cerradosMesAnterior||[]);
-  renderFrias(res.ventasFrias||[]);
+  renderTransito(tr); renderCerrados(ce); renderMesAnterior(ma); renderFrias(fr);
+  const n = todos.length + tr.length + ce.length + ma.length + fr.length;
+  const btn = document.getElementById('btn-limpiar-busq');
+  if (btn) btn.style.display = q ? 'block' : 'none';
+  if (q) {
+    if (!todos.length) document.getElementById('lista-por-etapa').innerHTML =
+      `<p class="text-xs text-fb-silver text-center py-3">Ningún pedido activo coincide con "${q}"</p>`;
+    // Con búsqueda activa, las secciones con coincidencias se muestran abiertas
+    ['transito','cerrados','mes-anterior','frias'].forEach(k => {
+      const card = document.getElementById('card-' + k);
+      if (card && card.style.display !== 'none') {
+        document.getElementById('lista-' + k).style.display = 'block';
+        const ch = document.getElementById('chev-' + k); if (ch) ch.style.transform = 'rotate(180deg)';
+      }
+    });
+  }
+  return n;
+}
+function limpiarBusquedaPend() {
+  const inp = document.getElementById('inp-fbk');
+  if (inp) inp.value = '';
+  try { sessionStorage.removeItem('fb_busq_pend'); } catch (_) {}
+  clearTimeout(_buscadorTimer);
+  document.getElementById('buscador-hint').textContent = '';
+  document.getElementById('res-busqueda').innerHTML = '';
+  aplicarFiltroPend();
 }
 
 function renderLista(lista, contenedorId, esPorAtender) {
@@ -2838,15 +2948,17 @@ function detectarTipoBusqueda(val) {
 let _buscadorTimer = null;
 
 function onBuscadorInput(input) {
-  const val = input.value;
-  const { tipo, hint } = detectarTipoBusqueda(val);
-  document.getElementById('buscador-hint').textContent = hint;
+  const val = input.value.trim();
+  try { sessionStorage.setItem('fb_busq_pend', val); } catch (_) {}
   clearTimeout(_buscadorTimer);
-  // FBK: no disparo automático — espera Enter o botón
-  if (tipo === 'fbk') return;
-  if (!tipo) { document.getElementById('res-busqueda').innerHTML = ''; return; }
-  // Teléfono, RFC y texto libre: debounce 600ms
-  _buscadorTimer = setTimeout(() => buscarPedido(), 600);
+  document.getElementById('res-busqueda').innerHTML = '';
+  const n = aplicarFiltroPend();
+  const hint = document.getElementById('buscador-hint');
+  if (!val) { hint.textContent = ''; return; }
+  const { tipo } = detectarTipoBusqueda(val);
+  hint.textContent = `${n} en Pendientes · Enter para buscar también en cerrados y meses anteriores`;
+  // Sin coincidencias en Pendientes: buscar en todos los pedidos automáticamente
+  if (n === 0 && tipo) _buscadorTimer = setTimeout(() => buscarPedido(), 700);
 }
 
 async function buscarPedido() {
@@ -2855,42 +2967,45 @@ async function buscarPedido() {
   const { tipo } = detectarTipoBusqueda(raw);
   const div = document.getElementById('res-busqueda');
 
-  // FBK exacto: usar getPedido (comportamiento clásico)
+  // FBK exacto: si está en Pendientes ya se ve filtrado; si no, se abre directo
+  if (tipo === 'fbk' && _idsLocalesPend().has(raw.toUpperCase())) return;
   if (tipo === 'fbk') {
     const fbk = raw.toUpperCase();
     div.innerHTML = '<p class="text-xs text-fb-silver">Buscando...</p>';
     const res = await apiGet('getPedido', { fbk });
     if (!res.ok) {
-      div.innerHTML = `<div class="alert-error">Pedido no encontrado. Verifica el código FBK.</div>`;
+      div.innerHTML = `<div class="alert-error mt-2">Pedido no encontrado. Verifica el folio.</div>`;
       return;
     }
-    S.pedido = res.pedido;
-    S.pasos  = res.pedido.pasos || {};
-    S.produccionIniciada = res.pedido.produccionIniciada === 'Sí';
-    div.innerHTML = `<div class="alert-ok">✅ Pedido encontrado: <strong>${res.pedido.nombreContacto || res.pedido.empresa}</strong>
-      <br><button onclick="irCaptura()" class="btn-outline text-xs mt-2">Ir a captura de datos →</button>
-      <button onclick="renderSeguimiento();showTab('tab-seguimiento',document.querySelectorAll('.tab-btn')[3])" class="btn-outline text-xs mt-2 ml-2">Ver seguimiento →</button>
-    </div>`;
+    const jer = S.asesor.jerarquia;
+    if (jer !== 'Admin' && jer !== 'Editor' && res.pedido.asesorCodigo && res.pedido.asesorCodigo !== S.asesor.codigo) {
+      div.innerHTML = `<div class="alert-warn mt-2">Ese pedido pertenece a otro asesor.</div>`;
+      return;
+    }
+    div.innerHTML = '';
+    await cargarPedidoDesdeListado(res.pedido.id || fbk);
     return;
   }
 
   // Búsqueda avanzada: buscarPedidos en el backend
   if (!tipo) return;
   div.innerHTML = '<p class="text-xs text-fb-silver">Buscando...</p>';
-  const res = await apiGet('buscarPedidos', { q: raw });
+  const res = await apiGet('buscarPedidos', { q: raw, correo: S.asesor.correo });
   if (!res.ok) {
     div.innerHTML = `<div class="alert-error">Error al buscar. Intenta de nuevo.</div>`;
     return;
   }
-  const pedidos = res.pedidos || [];
+  const locales = _idsLocalesPend();
+  const pedidos = (res.pedidos || []).filter(p => !locales.has(p.id));
   if (pedidos.length === 0) {
-    div.innerHTML = `<div class="alert-warn">Sin resultados para "<strong>${raw}</strong>". Intenta con otro término.</div>`;
+    div.innerHTML = aplicarFiltroPend() > 0 ? ''
+      : `<div class="alert-warn mt-2">Sin resultados para "<strong>${raw}</strong>" en ningún pedido.</div>`;
     return;
   }
   const total = res.total || pedidos.length;
-  const aviso = total > 20
-    ? `<p class="text-[10px] text-fb-silver mb-2">Mostrando 20 de ${total} resultados — refina tu búsqueda para ver más.</p>`
-    : `<p class="text-[10px] text-fb-silver mb-2">${pedidos.length} resultado${pedidos.length !== 1 ? 's' : ''} encontrado${pedidos.length !== 1 ? 's' : ''}.</p>`;
+  const aviso = `<div class="seccion mt-3 mb-1">📁 Otros pedidos (cerrados o anteriores)</div>` + (total > 20
+    ? `<p class="text-[10px] text-fb-silver mb-2">Mostrando hasta 20 de ${total} — escribe más para afinar.</p>`
+    : `<p class="text-[10px] text-fb-silver mb-2">${pedidos.length} pedido${pedidos.length !== 1 ? 's' : ''} fuera de Pendientes.</p>`);
   div.innerHTML = aviso + pedidos.map(p => {
     const nombre = p.nombreComercial || p.razonSocial || p.nombreContacto || p.empresa || '—';
     const contacto = (p.nombreComercial && p.nombreContacto && p.nombreComercial !== p.nombreContacto)
@@ -3405,7 +3520,7 @@ function renderSeguimiento() {
     document.getElementById('lista-vinculados').innerHTML =
       p.pedidoVinculado.split(',').map(id =>
         `<span class="font-mono text-xs text-fb-dark bg-fb-cream px-2 py-1 rounded-lg cursor-pointer hover:bg-fb-light"
-          onclick="document.getElementById('inp-fbk').value='${id.trim()}';buscarPedido();showTab('tab-seguimiento',document.querySelectorAll('.tab-btn')[3])">
+          onclick="cargarPedidoDesdeListado('${id.trim()}')">
           🔗 ${id.trim()}</span>`
       ).join('');
   }
@@ -4273,6 +4388,7 @@ function agregarLineaEditor() {
     <div class="text-xs font-bold text-green-700 mb-2">+ Nueva línea</div>
     <div class="grid grid-cols-3 gap-2 mb-2">
       <div class="campo col-span-2"><label>SKU</label>
+        ${_buscaProdHtml()}
         <select id="pe-sku-${idx}" class="w-full border border-fb-light rounded-xl px-3 py-2 text-sm">
           ${CATALOGO_PRODS.map(pr => `<option value="${pr.sku}" data-precio="${pr.precio}">${pr.sku} — ${pr.nombre} ($${pr.precio})</option>`).join('')}
         </select></div>
@@ -4405,10 +4521,19 @@ function agregarProdManual() {
   div.innerHTML = `
     <div class="grid grid-cols-3 gap-2">
       <div class="campo col-span-2"><label>Producto</label>
+        ${_buscaProdHtml()}
         <select class="mm-sku w-full border border-fb-light rounded-xl px-3 py-2 text-sm">
           ${CATALOGO_PRODS.map(p=>`<option value="${p.sku}" data-precio="${p.precio}" data-desc="${p.nombre}">${p.sku} — ${p.nombre}</option>`).join('')}
         </select></div>
       <div class="campo"><label>Cant.</label><input type="number" class="mm-cant" value="1" min="1"></div>
+    </div>
+    <div class="grid grid-cols-3 gap-2 mt-2">
+      <div class="campo col-span-2"><label>Técnica</label>
+        <select class="mm-tec w-full border border-fb-light rounded-xl px-3 py-2 text-sm"
+          onchange="this.closest('.bg-fb-cream').querySelector('.mm-ptec').value=this.options[this.selectedIndex].dataset.precio||0">
+          ${_tecnicasLista().map(t => `<option value="${t.n}" data-precio="${t.p}" ${t.n === 'Láser' ? 'selected' : ''}>${t.t || t.n}${t.p ? ` (+$${t.p})` : ''}</option>`).join('')}
+        </select></div>
+      <div class="campo"><label>$ técnica c/u</label><input type="number" class="mm-ptec" value="0" min="0" step="0.01"></div>
     </div>
     <button onclick="this.parentElement.remove()" class="text-red-500 text-xs font-bold mt-1">🗑 Quitar</button>`;
   document.getElementById('mm-prods-lista').appendChild(div);
@@ -4425,7 +4550,8 @@ async function crearPedidoManual() {
     const cantEl = div.querySelector('.mm-cant');
     if (!skuEl || !cantEl) return;
     const opt = skuEl.options[skuEl.selectedIndex];
-    productos.push({ sku:skuEl.value, desc:opt.dataset.desc, cant:parseInt(cantEl.value), precio:Number(opt.dataset.precio) });
+    productos.push({ sku:skuEl.value, desc:opt.dataset.desc, cant:parseInt(cantEl.value), precio:Number(opt.dataset.precio),
+      tecnica: div.querySelector('.mm-tec')?.value || '', precioTec: Number(div.querySelector('.mm-ptec')?.value) || 0 });
   });
 
   showLoading('Creando pedido...');
@@ -4439,8 +4565,8 @@ async function crearPedidoManual() {
   if (res.ok) {
     cerrarModal('modal-manual');
     showToast('Pedido manual creado: ' + res.id);
-    document.getElementById('inp-fbk').value = res.id;
-    await buscarPedido();
+    await cargarPedidoDesdeListado(res.id);
+    cargarPendientes();
   }
 }
 
@@ -4849,7 +4975,7 @@ function volverSeguimiento() {
     renderSeguimiento();
     showTab('tab-seguimiento', document.querySelectorAll('.tab-btn')[3]);
   } else {
-    showTab('tab-busqueda', document.querySelectorAll('.tab-btn')[1]);
+    showTab('tab-pendientes', document.querySelectorAll('.tab-btn')[0]);
   }
 }
 
