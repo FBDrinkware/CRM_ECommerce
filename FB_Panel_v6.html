@@ -431,9 +431,10 @@
           <input type="date" id="f-fecha-limite"></div>
       </div>
       <div class="grid grid-cols-2 gap-3 mb-3">
-        <div class="campo"><label>¿Lleva grabado?</label>
-          <select id="f-grabado"><option value="No">No</option><option value="Sí">Sí</option></select></div>
-        <div class="campo"><label>¿Nombres individuales?</label>
+        <div class="campo"><label>Personalización</label>
+          <div id="f-grabado-info" class="text-sm text-fb-dark border border-fb-light rounded-xl px-3 py-2 bg-gray-50" title="Se deduce de la técnica de cada producto">—</div>
+          <select id="f-grabado" style="display:none"><option value="No">No</option><option value="Sí">Sí</option></select></div>
+        <div class="campo"><label>¿Nombres o personalización por pieza?</label>
           <select id="f-nombres"><option value="No">No</option><option value="Sí">Sí</option></select></div>
       </div>
       <!-- Costo de envío -->
@@ -1875,9 +1876,10 @@ function _normTec(t) { return (t||'').toString().trim().normalize('NFD').replace
 function _transfDe(pr) {
   const sku = (pr.sku||'').toString().trim().toUpperCase();
   const t = _normTec(pr.tecnica);
+  if (t.startsWith('LISO')) return null;   // liso: se surte el SKU tal cual
   return (t && MAPA_TRANSFORMACIONES[`${sku}|${t}`]) || MAPA_TRANSFORMACIONES[sku] || null;
 }
-function _descConTec(pr, desc) { return `${desc||pr.descripcion||''}${pr.tecnica ? ' + ' + pr.tecnica : ''}`; }
+function _descConTec(pr, desc) { const t = (pr.tecnica||'').toString().trim(); return `${desc||pr.descripcion||''}${!t ? '' : _esLisoTec(t) ? ' (liso, sin personalizar)' : ' + ' + t}`; }
 // Precio de la línea: "$199.00 + DTF $70.00" (con tachados si hay descuento)
 function _precioLineaHtml(pr) {
   const f = n => '$' + Number(n||0).toFixed(2);
@@ -1895,6 +1897,44 @@ function _precioLineaHtml(pr) {
   return html;
 }
 
+/* ── Personalización del pedido (se deduce de la técnica de cada producto) ──
+   Producto con técnica → esa técnica. Sin técnica (pedidos de antes): si el pedido dice Grabado "No" → Liso; si no → Láser. */
+const _esSiTxt = v => /^s[ií]$/i.test((v ?? '').toString().trim());
+function _esLisoTec(t) { return _normTec(t).startsWith('LISO'); }
+function _tecEfectiva(pr, p) {
+  if (pr && (pr.tecnica || '').toString().trim()) return pr.tecnica.toString().trim();
+  return /^no$/i.test(((p && (p.grabado || p.grabadoPedido)) || '').toString().trim()) ? 'Liso' : 'Láser';
+}
+function _prodsReales(p) {
+  return (p && p.productos || []).filter(pr => !SKUS_CARGOS.includes((pr.sku || '').toString().trim().toUpperCase()) && Number(pr.cantActual ?? pr.cantidad ?? 1) > 0);
+}
+function _llevaTecnica(p) {
+  const prods = _prodsReales(p);
+  if (!prods.length) return _esSiTxt(p && (p.grabado || p.grabadoPedido));
+  return prods.some(pr => !_esLisoTec(_tecEfectiva(pr, p)));
+}
+function _llevaPersonalizacion(p) { return _llevaTecnica(p) || _esSiTxt(p && (p.nombresIndividuales || p.nombresPorVaso)); }
+function _resumenTec(p) {
+  const t = [...new Set(_prodsReales(p).map(pr => _tecEfectiva(pr, p).replace(/\s*\(\d+ logos\)/i, '')))];
+  return t.length ? t.join(' · ') : '—';
+}
+/* Valor de la columna Grabado al guardar. Si el pedido aún tiene productos de antes (sin técnica),
+   se conserva el valor original, porque de él depende cómo se leen esos productos (Sí → Láser, No → Liso). */
+function _grabadoAGuardar(p, actual) {
+  if (!p) return actual || 'No';
+  const prods = _prodsReales(p);
+  const sinTec = prods.some(pr => !(pr.tecnica || '').toString().trim());
+  const previo = (p.grabado || p.grabadoPedido || '').toString().trim();
+  if (sinTec && previo) return previo;
+  return _llevaTecnica(p) ? 'Sí' : 'No';
+}
+function _pintarPersonalizacion(p) {
+  const si = _llevaTecnica(p || {});
+  const sel = document.getElementById('f-grabado'); if (sel) sel.value = si ? 'Sí' : 'No';
+  const info = document.getElementById('f-grabado-info');
+  if (info) info.textContent = !_prodsReales(p || {}).length ? (si ? 'Sí' : '—') : si ? `Sí — ${_resumenTec(p)}` : 'No — liso (sin personalizar)';
+}
+
 function _aplicaTransf(p) {
   return p.grabado === 'Sí' || p.nombresIndividuales === 'Sí' || p.nombresPorVaso === 'Sí' ||
     (p.productos || []).some(pr => pr.tecnica);
@@ -1904,7 +1944,8 @@ function _aplicaTransf(p) {
 let TEC_PRECIOS = { logoExtra: 15, p360: 50, dtf: 70, dtfTextil: 0, bordado: 0 };
 function _tecnicasLista() {
   return [
-    { n: '', p: 0, t: 'Sin técnica' },
+    { n: '', p: 0, t: 'Sin indicar' },
+    { n: 'Liso', p: 0, t: 'Liso (sin personalizar)' },
     { n: 'Láser', p: 0 },
     { n: 'Láser (2 logos)', p: TEC_PRECIOS.logoExtra },
     { n: 'Láser (3 logos)', p: TEC_PRECIOS.logoExtra * 2 },
@@ -3039,6 +3080,7 @@ function resetFormulario() {
   ids.forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
   const sels = ['f-regimen','f-cfdi','f-metodo-sat','f-forma-pago','f-entrega','f-grabado','f-nombres'];
   sels.forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
+  { const gi = document.getElementById('f-grabado-info'); if (gi) gi.textContent = '—'; }
   document.getElementById('csf-preview').textContent = '';
   document.getElementById('csf-resultado').style.display = 'none';
   document.getElementById('csf-error').style.display = 'none';
@@ -3112,7 +3154,6 @@ function irCaptura() {
   setVal('f-cp-envio',     p.cpPedido);
   if (p.formaPagoPedido) setVal('f-forma-pago', p.formaPagoPedido);
   if (p.fechaLimite)    setVal('f-fecha-limite', p.fechaLimite);
-  if (p.grabado)        setVal('f-grabado', p.grabado);
   if (p.nombresPorVaso) setVal('f-nombres', p.nombresPorVaso);
 
   // Siempre pre-llenar datos guardados del panel (sin gate condition)
@@ -3137,9 +3178,8 @@ function irCaptura() {
   // Preseleccionar en el dropdown si ya está cargada la lista
   if (LISTA_ASESORES.length) poblarDropdownAsesor(LISTA_ASESORES);
   // Grabado y nombres — siempre
-  const grabadoVal = p.grabado || p.grabadoPedido || '';
   const nombresVal = p.nombresIndividuales || p.nombresPorVaso || '';
-  if (grabadoVal) setVal('f-grabado', grabadoVal);
+  _pintarPersonalizacion(p);
   if (nombresVal) setVal('f-nombres', nombresVal);
 
   // Checkbox Público en General — marcar si ya fue asignado antes
@@ -3425,7 +3465,7 @@ function recogerDatos() {
     ciudadEnvio:    v('f-ciudad-envio'), estadoEnvio: v('f-estado-envio'),
     cpEnvio:        v('f-cp-envio'), tipoEntrega: v('f-entrega'),
     fechaLimite:    v('f-fecha-limite'),
-    grabado:        v('f-grabado') || S.pedido?.grabado || S.pedido?.grabadoPedido || 'No',
+    grabado:        _grabadoAGuardar(S.pedido, v('f-grabado')),
     nombresIndividuales: v('f-nombres') || S.pedido?.nombresIndividuales || S.pedido?.nombresPorVaso || 'No',
     comentarios:    v('f-comentarios'),
     asesorNombre:   v('f-asesor-nom') || S.asesor.nombre,
@@ -3603,7 +3643,7 @@ function renderPasos() {
   // esNuevo: usa el campo del backend; si no viene, lo deriva de razonSocial
   const esNuevo = p.esNuevo === 'Sí' || p.esNuevo === true || !(p.razonSocial && p.razonSocial.toString().trim());
   const tieneOV    = !!(p.ovEpicor);
-  const deseño     = p.grabado === 'Sí' || p.nombresPorVaso === 'Sí' || p.nombresIndividuales === 'Sí';
+  const deseño     = _llevaPersonalizacion(p);
   const disenoPedidoDone = !!(ps['diseno-gmail']?.ok);
   const disenoDone = !!(ps['diseno-aprobado']?.ok);
   const prodIniciada = S.produccionIniciada;
@@ -4210,8 +4250,7 @@ function confirmarEnvioProduccion() {
     : '';
 
   // ── Detectar si es liso (sin grabado ni nombres individuales) ──
-  const esLiso = (p.grabado !== 'Sí') &&
-    (p.nombresPorVaso !== 'Sí') && (p.nombresIndividuales !== 'Sí');
+  const esLiso = !_llevaPersonalizacion(p);
 
   // ── Texto de introducción según tipo ──
   const introTexto = esLiso
@@ -4223,11 +4262,11 @@ function confirmarEnvioProduccion() {
     ? `${'─'.repeat(30)}
 DISEÑO
 ${'─'.repeat(30)}
-Grabado: No · Nombres individuales: No`
+Personalización: No (liso) · Nombres por pieza: No`
     : `${'─'.repeat(30)}
 DISEÑO
 ${'─'.repeat(30)}
-Grabado: ${p.grabado||'No'} · Nombres individuales: ${p.nombresIndividuales||p.nombresPorVaso||'No'}
+Personalización: ${_llevaTecnica(p) ? _resumenTec(p) : 'No (liso)'} · Nombres por pieza: ${p.nombresIndividuales||p.nombresPorVaso||'No'}
 Diseño aprobado: ${S.pasos['diseno-aprobado']?.ok?'Sí':'Pendiente'}
 Carpeta OneDrive: ${od}
 Link CSF en Drive: ${p.urlCSF||'No disponible'}
@@ -5679,7 +5718,8 @@ function getPCChecks(p) {
                   esFB(p.ciudadEnvio) && esFB(p.estadoEnvio) &&
                   esFB(p.cpEnvio) && esFB(p.tipoEntrega);
 
-  const grabadoSi = esSi(p.grabado) || esSi(p.grabadoPedido);
+  const grabadoSi = _llevaTecnica(p);
+  const tecAuto = _prodsReales(p).length > 0 || esFB(p.grabado || p.grabadoPedido);
   const nombresSi = esSi(p.nombresIndividuales) || esSi(p.nombresPorVaso);
   const facturaSi = esFB(p.rfcPedido) || esFB(p.rfc);
 
@@ -5741,14 +5781,14 @@ function getPCChecks(p) {
     },
     {
       key: 'grabado',
-      label: '¿Requiere grabado?',
-      sub: grabadoSi ? 'Sí — confirmar diseño/logo' : (esFB(p.grabado) ? 'No' : 'Sin respuesta'),
-      auto: esFB(p.grabado || p.grabadoPedido),
+      label: '¿Requiere personalización?',
+      sub: grabadoSi ? `Sí (${_resumenTec(p)}) — confirmar diseño/logo` : (tecAuto ? 'No — liso' : 'Sin respuesta'),
+      auto: tecAuto,
       pregunta: grabadoSi,
     },
     {
       key: 'nombres',
-      label: '¿Nombres individuales?',
+      label: '¿Nombres o personalización por pieza?',
       sub: nombresSi ? 'Sí — solicitar lista de nombres' : (esFB(p.nombresPorVaso || p.nombresIndividuales) ? 'No' : 'Sin respuesta'),
       auto: esFB(p.nombresPorVaso || p.nombresIndividuales),
       pregunta: nombresSi,
@@ -5842,8 +5882,7 @@ function abrirWaPrimerContacto() {
   // Faltantes: los NO marcados
   const faltantes = checks.filter(c => !estado[c.key]);
   // Confirmaciones especiales
-  const grabadoSi = estado['grabado'] &&
-    (p.grabado?.toLowerCase() === 'sí' || p.grabadoPedido?.toLowerCase() === 'sí');
+  const grabadoSi = estado['grabado'] && _llevaTecnica(p);
   const nombresSi = estado['nombres'] &&
     (p.nombresPorVaso?.toLowerCase() === 'sí' || p.nombresIndividuales?.toLowerCase() === 'sí');
   const facturaSi = estado['factura'] && p.razonSocial !== 'PUBLICO EN GENERAL';
