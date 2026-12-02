@@ -2293,7 +2293,36 @@ function abrirModalRecibo() {
   document.getElementById('rec-es-anticipo').checked = false;
   document.getElementById('rec-bloque-anticipo').style.display = 'none';
   document.getElementById('rec-liquidar-preview').textContent  = '$0.00';
+  // Varios pagos: elegir de cuál es el recibo (abono y saldo se llenan solos)
+  const pagos = _pagosDe(p), box = document.getElementById('rec-pago-box'), selP = document.getElementById('rec-pago');
+  _recPrevio = 0;
+  if (pagos.length && selP) {
+    box.style.display = pagos.length > 1 || pagos[0].monto != null ? 'block' : 'none';
+    selP.innerHTML = pagos.map((x, i) => `<option value="${i}">${i + 1}) Ref. ${x.ref}${x.monto != null ? ' · ' + _fmtMx(x.monto) : ''}${x.fecha ? ' · ' + x.fecha : ''}</option>`).join('');
+    selP.value = String(pagos.length - 1);
+    _recElegirPago();
+  } else if (box) box.style.display = 'none';
   document.getElementById('modal-recibo-pago').style.display   = 'flex';
+}
+let _recPrevio = 0;   // lo pagado antes del pago elegido
+function _recElegirPago() {
+  const pagos = _pagosDe(S.pedido), i = Number(document.getElementById('rec-pago').value) || 0, x = pagos[i];
+  if (!x) return;
+  _recPrevio = pagos.slice(0, i).reduce((s, y) => s + (Number(y.monto) || 0), 0);
+  document.getElementById('rec-ref').value = x.ref;
+  const m = (x.fecha || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); if (m) document.getElementById('rec-fecha').value = `${m[3]}-${m[2]}-${m[1]}`;
+  const total = Number(document.getElementById('rec-total').value) || 0;
+  const chk = document.getElementById('rec-es-anticipo');
+  if (x.monto != null) {
+    document.getElementById('rec-abono').value = Number(x.monto).toFixed(2);
+    const parcial = pagos.length > 1 || x.monto < total - 0.009;
+    chk.checked = parcial;
+    document.getElementById('rec-bloque-anticipo').style.display = parcial ? 'block' : 'none';
+    const refPed = document.getElementById('rec-ov').value.trim() || document.getElementById('rec-fbk').value.trim();
+    const liquida = parcial && total - _recPrevio - x.monto <= 0.009;
+    document.getElementById('rec-concepto').value = !parcial ? 'Pago de pedido ' + refPed : liquida ? 'Liquidación de pedido ' + refPed : 'Anticipo de pedido ' + refPed;
+  }
+  _recRecalcular();
 }
 
 function _recToggleAnticipo(el) {
@@ -2311,7 +2340,7 @@ function _recToggleAnticipo(el) {
 function _recRecalcular() {
   const total = Number(document.getElementById('rec-total')?.value)||0;
   const abono = Number(document.getElementById('rec-abono')?.value)||0;
-  const liquidar = Math.max(0, total - abono);
+  const liquidar = Math.max(0, total - (_recPrevio || 0) - abono);
   const fmt = n => '$' + n.toLocaleString('es-MX', {minimumFractionDigits:2});
   document.getElementById('rec-liquidar-preview').textContent = fmt(liquidar);
   const obs = document.getElementById('rec-obs');
@@ -2330,7 +2359,7 @@ function generarReciboPDF() {
   const total    = Number(document.getElementById('rec-total').value)||0;
   const esAnticipo = document.getElementById('rec-es-anticipo').checked;
   const abono    = esAnticipo ? (Number(document.getElementById('rec-abono').value)||0) : total;
-  const liquidar = Math.max(0, total - abono);
+  const liquidar = Math.max(0, total - (esAnticipo ? (_recPrevio || 0) : 0) - abono);
   const concepto = document.getElementById('rec-concepto').value.trim();
   const obs      = document.getElementById('rec-obs').value.trim();
   const vendedor = S.asesor.nombre;
@@ -3737,16 +3766,9 @@ function renderPasos() {
       accionLabel: null,
       campoExtra: (() => {
         const yaOk = !!(ps['pago']?.ok);
-        const refGuardada = p.refPago || '';
-        if (yaOk) {
-          return `<div class="mt-2 space-y-2">
-            ${refGuardada ? '<div class="text-xs text-green-700 font-bold">Ref. de pago: ' + refGuardada + '</div>' : ''}
-            <button onclick="abrirModalRecibo()" class="btn-outline w-full text-xs">🧾 Generar recibo de pago</button>
-          </div>`;
-        }
         const esTDC    = p.formaPago?.includes('TDC') || p.formaPago?.includes('TDD');
         const sinForma = !p.formaPago;
-        const btnAccion = sinForma
+        const btnAccion = yaOk ? '' : sinForma
           ? `<div class="flex gap-2 mb-3">
                <button onclick="abrirModalTransferencia()" class="btn-action btn-copy flex-1 justify-center">🏦 Transferencia</button>
                <button onclick="window.open('${CLIP_URL}','_blank')" class="btn-action btn-wa flex-1 justify-center">💳 CLIP</button>
@@ -3754,18 +3776,7 @@ function renderPasos() {
           : esTDC
             ? `<button onclick="window.open('${CLIP_URL}','_blank')" class="btn-action btn-wa w-full justify-center mb-3">💳 Abrir CLIP</button>`
             : `<button onclick="abrirModalTransferencia()" class="btn-action btn-copy w-full justify-center mb-3">🏦 Ver datos de transferencia</button>`;
-        return `${btnAccion}<div class="campo mt-1">
-          <label>Referencia de pago <span class="text-red-500">*</span></label>
-          <div class="flex gap-2 items-center mt-1">
-            <input type="text" id="inp-ref-pago" placeholder="Ej: 2345678901"
-              class="flex-1 border border-fb-light rounded-xl px-3 py-2 text-sm outline-none focus:border-fb-dark"
-              value="${refGuardada}">
-            <button onclick="guardarYConfirmarPagoCxC()" class="bg-fb-dark text-white text-xs font-bold px-3 py-2 rounded-xl flex-shrink-0 whitespace-nowrap">
-              Guardar y confirmar pago por CxC
-            </button>
-          </div>
-          ${refGuardada ? `<div class="text-[10px] text-fb-silver mt-1">Ref. guardada: ${refGuardada}</div>` : ''}
-        </div>`;
+        return btnAccion + _pagosHtml(p);
       })(),
     },
     { id:'diseno-gmail', num:'4a', titulo:'Solicitar diseño al diseñador', icono:'🎨',
@@ -4086,6 +4097,124 @@ function gestionarPago() {
   }
 }
 
+// ── PAGOS DEL PEDIDO (uno o varios: anticipo + liquidación) ──────────────
+// Se guardan en la misma columna REF_PAGO (BN) como texto legible:
+//   "0115009094 014 · $5,000.00 · 26/11/2026 · CxC ✓ | 0221447810 002 · $7,500.00 · 03/12/2026"
+// Una referencia de antes (solo texto) se lee como el pago 1.
+const _fmtMx = n => '$' + Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+let _pagoEditIdx = -1;
+function _pagosDe(p) {
+  const txt = ((p && p.refPago) || '').toString().trim();
+  if (!txt) return [];
+  const legacy = !/ · /.test(txt);
+  return txt.split(/\s*\|\s*/).filter(Boolean).map(e => {
+    const partes = e.split(/\s*·\s*/);
+    const m = partes.find(x => /^\$/.test(x));
+    const f = partes.find(x => /^\d{2}\/\d{2}\/\d{4}$/.test(x));
+    return {
+      ref: partes[0] || '',
+      monto: m ? Number(m.replace(/[$,\s]/g, '')) || 0 : null,
+      fecha: f || '',
+      cxc: legacy ? !!(S.pasos?.['pago']?.ok || p.pasos?.['pago']?.ok) : partes.some(x => /CxC/i.test(x)),
+    };
+  });
+}
+function _pagosATexto(arr) {
+  return arr.map(x => [x.ref, x.monto != null ? _fmtMx(x.monto) : '', x.fecha, x.cxc ? 'CxC ✓' : ''].filter(Boolean).join(' · ')).join(' | ');
+}
+function _totalPedidoPagos(p) { return (p.productos || []).reduce((s, pr) => s + Number(pr.total || 0), 0); }
+function _puedeEditarPagos() { return ['Admin', 'Editor'].includes(S.asesor?.jerarquia); }
+function _pagosHtml(p) {
+  const pagos = _pagosDe(p), total = _totalPedidoPagos(p);
+  const pagado = pagos.reduce((s, x) => s + (Number(x.monto) || 0), 0);
+  const pend = Math.max(0, total - pagado);
+  const editar = _puedeEditarPagos();
+  const filas = pagos.map((x, i) => `
+    <div class="flex items-center gap-2 text-xs bg-white border border-fb-light rounded-lg px-2 py-1.5">
+      <span class="font-bold text-fb-dark">${i + 1})</span>
+      <span class="flex-1 min-w-0"><b>Ref. ${x.ref}</b>${x.monto != null ? ' · ' + _fmtMx(x.monto) : ''}${x.fecha ? ' · ' + x.fecha : ''}</span>
+      ${x.cxc ? '<span class="text-green-700 font-bold whitespace-nowrap">CxC ✓</span>'
+              : `<button onclick="_confirmarPagoCxC(${i})" class="btn-outline text-[11px] py-0.5 px-2 whitespace-nowrap">Confirmar CxC</button>`}
+      ${editar ? `<button onclick="_editarPago(${i})" title="Editar" class="px-1">✏️</button><button onclick="_quitarPago(${i})" title="Quitar" class="px-1">🗑</button>` : ''}
+    </div>`).join('');
+  const resumen = pagos.length && total > 0
+    ? `<div class="text-xs mt-1 ${pend > 0.009 ? 'text-fb-mid' : 'text-green-700'} font-bold">Pagado ${_fmtMx(pagado)} de ${_fmtMx(total)} · ${pend > 0.009 ? 'Pendiente ' + _fmtMx(pend) : 'Liquidado ✓'}</div>` : '';
+  const ed = _pagoEditIdx >= 0 ? pagos[_pagoEditIdx] : null;
+  const hoy = new Date().toISOString().split('T')[0];
+  const fISO = f => { const m = (f || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : hoy; };
+  const form = `
+    <div class="mt-2 border border-dashed border-fb-light rounded-xl p-2 space-y-2">
+      <div class="text-[11px] font-bold text-fb-dark">${ed ? 'Editar pago ' + (_pagoEditIdx + 1) : (pagos.length ? 'Agregar otro pago' : 'Registrar pago')}</div>
+      <input type="text" id="pg-ref" placeholder="Referencia de pago *" value="${ed ? ed.ref : ''}" class="w-full border border-fb-light rounded-lg px-2 py-1.5 text-xs outline-none">
+      <div class="grid grid-cols-2 gap-2">
+        <input type="number" id="pg-monto" step="0.01" min="0" placeholder="Monto" value="${ed ? (ed.monto ?? '') : (pend > 0 ? pend.toFixed(2) : '')}" class="border border-fb-light rounded-lg px-2 py-1.5 text-xs outline-none">
+        <input type="date" id="pg-fecha" value="${ed ? fISO(ed.fecha) : hoy}" class="border border-fb-light rounded-lg px-2 py-1.5 text-xs outline-none">
+      </div>
+      <div class="flex gap-2">
+        <button onclick="_guardarPagoForm()" class="bg-fb-dark text-white text-xs font-bold px-3 py-1.5 rounded-lg flex-1">${ed ? 'Guardar cambios' : '+ Agregar pago'}</button>
+        ${ed ? '<button onclick="_pagoEditIdx=-1;renderPasos()" class="btn-outline text-xs px-3">Cancelar</button>' : ''}
+      </div>
+    </div>`;
+  return `<div class="mt-2 space-y-1.5">${filas}${resumen}${form}
+    ${pagos.length ? '<button onclick="abrirModalRecibo()" class="btn-outline w-full text-xs mt-1">🧾 Generar recibo de pago</button>' : ''}</div>`;
+}
+async function _guardarPagos(arr, msg) {
+  const txt = _pagosATexto(arr);
+  showLoading('Guardando pago...');
+  await apiPost({ action:'guardarCampoExtra', fbk:S.pedido.id, campo:'REF_PAGO', valor:txt, quien:S.asesor.nombre });
+  S.pedido.refPago = txt;
+  guardarSession(); renderPasos(); hideLoading();
+  if (msg) showToast(msg);
+}
+async function _guardarPagoForm() {
+  const ref = document.getElementById('pg-ref')?.value?.trim();
+  const montoTxt = document.getElementById('pg-monto')?.value;
+  const fIso = document.getElementById('pg-fecha')?.value || '';
+  if (!ref) { showToast('⚠️ Escribe la referencia de pago'); return; }
+  const monto = montoTxt === '' || montoTxt == null ? null : Math.max(0, Number(montoTxt) || 0);
+  const fecha = fIso ? fIso.split('-').reverse().join('/') : '';
+  const pagos = _pagosDe(S.pedido);
+  if (_pagoEditIdx >= 0) {
+    if (!_puedeEditarPagos()) { showToast('Solo Admin o Editor pueden editar un pago'); return; }
+    pagos[_pagoEditIdx] = Object.assign({}, pagos[_pagoEditIdx], { ref, monto, fecha });
+    _pagoEditIdx = -1;
+    await _guardarPagos(pagos, 'Pago actualizado ✅');
+  } else {
+    pagos.push({ ref, monto, fecha, cxc: false });
+    await _guardarPagos(pagos, 'Pago registrado. Confírmalo con CxC cuando lo validen.');
+  }
+}
+function _editarPago(i) {
+  if (!_puedeEditarPagos()) { showToast('Solo Admin o Editor pueden editar un pago'); return; }
+  _pagoEditIdx = i; renderPasos();
+  setTimeout(() => document.getElementById('pg-ref')?.focus(), 50);
+}
+async function _quitarPago(i) {
+  if (!_puedeEditarPagos()) { showToast('Solo Admin o Editor pueden quitar un pago'); return; }
+  const pagos = _pagosDe(S.pedido), x = pagos[i];
+  if (!x || !confirm(`¿Quitar el pago ${i + 1} (Ref. ${x.ref}${x.monto != null ? ', ' + _fmtMx(x.monto) : ''})?`)) return;
+  pagos.splice(i, 1); _pagoEditIdx = -1;
+  await _guardarPagos(pagos, 'Pago quitado');
+}
+async function _confirmarPagoCxC(i) {
+  const pagos = _pagosDe(S.pedido), x = pagos[i];
+  if (!x) return;
+  if (!confirm(`¿Confirmas que CxC validó el pago con referencia ${x.ref}${x.monto != null ? ' por ' + _fmtMx(x.monto) : ''}?`)) return;
+  x.cxc = true;
+  await _guardarPagos(pagos);
+  // El paso se completa con el primer pago confirmado (no frena la producción)
+  if (!S.pasos['pago']?.ok) {
+    showLoading('Confirmando pago...');
+    const ts = new Date().toLocaleString('es-MX');
+    S.pasos['pago'] = { ok: true, ts };
+    await apiPost({ action:'marcarPaso', fbk:S.pedido.id, paso:'pago', valor:true, ts, quien:S.asesor.nombre });
+    await apiPost({ action:'cambiarEstado', fbk:S.pedido.id, estado:'Gestión de pago', quien:S.asesor.nombre });
+    S.pedido.estado = 'Gestión de pago';
+    guardarSession(); renderPasos(); hideLoading();
+  }
+  showToast('Pago confirmado por CxC ✅');
+}
+
 // Nuevo: guardar referencia + confirmar pago en un solo botón
 async function guardarYConfirmarPagoCxC() {
   const ref = document.getElementById('inp-ref-pago')?.value?.trim();
@@ -4325,7 +4454,7 @@ Comentarios para almacén: ${comentAlmacen}
 ${'─'.repeat(30)}
 FACTURACIÓN
 ${'─'.repeat(30)}
-Referencia de pago: ${p.refPago||'—'}
+Referencia de pago: ${(() => { const pg = _pagosDe(p); return pg.length ? pg.map(x => x.ref + (x.monto != null ? ' (' + _fmtMx(x.monto) + ')' : '')).join(' · ') : '—'; })()}
 ${notaFactura}${lineaAnticipo}${lineaCargos}
 
 Asesor: ${S.asesor.nombre} (${S.asesor.codigo})
@@ -6229,6 +6358,10 @@ function copiarTablaOV() {
       <div class="campo">
         <label>Recibí de</label>
         <input type="text" id="rec-nombre" class="w-full">
+      </div>
+      <div class="campo" id="rec-pago-box" style="display:none">
+        <label>¿De qué pago es el recibo?</label>
+        <select id="rec-pago" class="w-full" onchange="_recElegirPago()"></select>
       </div>
       <div class="campo">
         <label>Ref. Transferencia</label>
