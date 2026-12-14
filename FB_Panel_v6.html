@@ -6200,6 +6200,25 @@ function abrirWaPrimerContacto() {
 </div>
 
 <script>
+/* Líneas para la OV de EPICOR: los cargos extra (envío, diseño, grabado extra, urgencia y otros)
+   se juntan en una sola línea "CV – CARGOS VARIOS" al final. Solo aplica a esta tabla. */
+const _NOMBRE_CARGO = { 'ENVIO':'Envío', 'CARGO-DISENO':'Diseño', 'CARGO-GRABADO':'Grabado extra', 'CARGO-URGENCIA':'Urgencia', 'CARGO-OTROS':'Otros cargos' };
+function _lineasOV(p) {
+  const todas = (p.productos || []).filter(pr => Number(pr.cantActual) > 0);
+  const esCargo = pr => SKUS_CARGOS.includes((pr.sku || '').toString().trim().toUpperCase());
+  const prods = todas.filter(pr => !esCargo(pr)), cargos = todas.filter(esCargo);
+  if (!cargos.length) return prods;
+  const desglose = cargos.map(pr => {
+    const k = (pr.sku || '').toString().trim().toUpperCase();
+    const monto = Number(pr.total || Number(pr.precioUnit || pr.precio || 0) * _cantDe(pr)) || 0;
+    const nombre = k === 'CARGO-OTROS' && pr.descripcion && !/^cargo/i.test(pr.descripcion) ? pr.descripcion : (_NOMBRE_CARGO[k] || pr.descripcion || k);
+    return { nombre, monto };
+  });
+  const total = desglose.reduce((s, x) => s + x.monto, 0);
+  return prods.concat([{ sku: 'CV', descripcion: 'CARGOS VARIOS', cantActual: 1, cantidad: 1, precioUnit: total, total, _cv: true, _desglose: desglose }]);
+}
+const _textoDesgloseCV = pr => (pr._desglose || []).map(x => `${x.nombre} $${Number(x.monto).toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2})}`).join(' · ');
+
 function abrirModalDatosOV() {
   const p = S.pedido;
   if (!p) return;
@@ -6208,10 +6227,10 @@ function abrirModalDatosOV() {
   const fmtFecha = f => { if(!f||f==='—') return '—'; const [y,m,d]=f.split('-'); return d&&m&&y?`${d}/${m}/${y}`:f; };
   document.getElementById('ov-razon').textContent    = p.razonSocial || p.nombreComercial || p.nombreContacto || '—';
   document.getElementById('ov-contacto').textContent = p.nombreContacto || '—';
-  document.getElementById('ov-fecha').textContent    = fmtFecha(p.fechaLimite);
+  document.getElementById('ov-fecha').textContent    = fmtFecha(_fechaInputISO(p.fechaLimite) || p.fechaLimite);
 
   const fmt   = n => Number(n).toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const prods = (p.productos || []).filter(pr => Number(pr.cantActual) > 0);
+  const prods = _lineasOV(p);
   // Solo aplica transformación si el pedido lleva grabado o nombres
   const aplicaTransf = _aplicaTransf(p);
 
@@ -6238,9 +6257,13 @@ function abrirModalDatosOV() {
     const skuProdCell = tieneTransf
       ? `<span class="font-mono font-bold select-all" style="color:#ea580c">${skuProd}</span>`
       : `<span class="font-mono text-fb-silver select-all">— igual —</span>`;
-    const descProdCell = tieneTransf
+    let descProdCell = tieneTransf
       ? `<span class="select-all">${descProd}</span>`
       : `<span class="text-fb-silver select-all">— igual —</span>`;
+    if (pr._cv) descProdCell = `<span class="select-all font-bold">CARGOS VARIOS</span>
+      <button type="button" title="${_textoDesgloseCV(pr)}" onclick="const d=this.nextElementSibling;d.hidden=!d.hidden"
+        class="ml-1 text-[11px] font-bold text-fb-mid border border-fb-light rounded-full w-5 h-5 inline-flex items-center justify-center align-middle">i</button>
+      <div hidden class="mt-1 text-[11px] text-fb-mid leading-snug">${(pr._desglose||[]).map(x => `${x.nombre}: $${fmt(x.monto)}`).join('<br>')}</div>`;
 
     return `<tr style="${bg}">
       <td class="px-3 py-2 font-mono select-all">${skuOrig || '—'}</td>
@@ -6282,7 +6305,7 @@ function abrirModalDatosOV() {
 function copiarTablaEPICOR() {
   const p = S.pedido;
   if (!p) return;
-  const prods = (p.productos || []).filter(pr => Number(pr.cantActual) > 0);
+  const prods = _lineasOV(p);
   const aplicaTransf = _aplicaTransf(p);
   const rows = prods.map(pr => {
     const skuOrig    = (pr.sku || '').toString().trim();
@@ -6303,11 +6326,11 @@ function copiarTablaOV() {
   const p = S.pedido;
   if (!p) return;
   const fmt  = n => Number(n).toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const prods = (p.productos || []).filter(pr => Number(pr.cantActual) > 0);
+  const prods = _lineasOV(p);
   const aplicaTransf = _aplicaTransf(p);
   let lines = [];
   lines.push(`DATOS OV — ${p.razonSocial||p.nombreComercial||p.nombreContacto} (${p.id})`);
-  lines.push(`Contacto: ${p.nombreContacto||'—'} | Fecha de necesidad: ${fmtFecha(p.fechaLimite)||'—'}`);
+  lines.push(`Contacto: ${p.nombreContacto||'—'} | Fecha de necesidad: ${fmtFecha(_fechaInputISO(p.fechaLimite) || p.fechaLimite)||'—'}`);
   lines.push('');
   lines.push('SKU Venta    | SKU Producción | Descripción EPICOR             | CANT | P.Unit c/IVA | P.Unit s/IVA | IVA Unit | Total c/IVA | Total s/IVA');
   lines.push('─'.repeat(145));
@@ -6325,6 +6348,9 @@ function copiarTablaOV() {
     const lineaSinIVA= lineaConIVA / 1.16;
     totalConIVA += lineaConIVA;
     totalSinIVA += lineaSinIVA;
+    if (pr._cv) { lines.push(
+      `${'CV'.padEnd(12)} | ${'CV'.padEnd(14)} | ${'CARGOS VARIOS'.padEnd(30)} | ${String(cant).padStart(4)} | $${fmt(unitConIVA).padStart(10)} | $${fmt(unitSinIVA).padStart(10)} | $${fmt(ivaUnit).padStart(8)} | $${fmt(lineaConIVA).padStart(10)} | $${fmt(lineaSinIVA).padStart(10)}`);
+      lines.push(`             Desglose CV: ${_textoDesgloseCV(pr)}`); return; }
     lines.push(
       `${skuOrig.padEnd(12)} | ${skuProd.padEnd(14)} | ${descProd.substring(0,30).padEnd(30)} | ${String(cant).padStart(4)} | $${fmt(unitConIVA).padStart(10)} | $${fmt(unitSinIVA).padStart(10)} | $${fmt(ivaUnit).padStart(8)} | $${fmt(lineaConIVA).padStart(10)} | $${fmt(lineaSinIVA).padStart(10)}`
     );
